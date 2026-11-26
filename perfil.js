@@ -135,7 +135,7 @@ async function subirFotoPerfil(file) {
 async function quitarFotoPerfil() {
   const nombre = state.usuaria.nombre;
   try {
-    await DB.guardarPerfil(nombre, { foto_url: null });
+    await DB.quitarFotoPerfil(nombre);
     await cargar();
     const f = $("#formPerfil");
     $("#perfilPreview").innerHTML = avatarHTML({ foto_url: null, emoji: f.emoji.value, color: f.color.value }, nombre);

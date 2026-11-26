@@ -275,48 +275,73 @@ input:focus, select:focus { border-color: var(--wine); box-shadow: 0 0 0 3px var
   .app { grid-template-columns: 1fr; }
   .side { display: none; }
   .mobile-only { display: inline-flex; }
-  .main { padding: 18px 14px 120px; }
-  .topbar { margin-bottom: 16px; }
+  .main { padding: 14px 12px 115px; }
+  .topbar { margin-bottom: 12px; align-items: center; }
+  .topbar h1 { font-size: 22px; }
   .tabbar {
-    display: grid; grid-template-columns: repeat(7, 1fr); position: fixed; left: 10px; right: 10px;
-    bottom: calc(10px + env(safe-area-inset-bottom)); background: var(--card); border: 1px solid var(--line);
-    border-radius: 22px; box-shadow: var(--shadow); padding: 6px; z-index: 20;
+    display: flex; overflow-x: auto; gap: 4px; position: fixed; left: 8px; right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom)); background: var(--card); border: 1px solid var(--line);
+    border-radius: 20px; box-shadow: 0 8px 28px rgba(0,0,0,.14); padding: 5px; z-index: 20;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }
+  .tabbar::-webkit-scrollbar { display: none; }
   .tabbar button {
-    all: unset; cursor: pointer; text-align: center; padding: 8px 2px; border-radius: 14px;
-    color: var(--muted); font-size: 11px; font-weight: 600;
+    all: unset; cursor: pointer; text-align: center; padding: 7px 6px; border-radius: 14px;
+    color: var(--muted); font-size: 10.5px; font-weight: 600; flex: 1 0 54px; white-space: nowrap;
   }
-  .tabbar button span { display: block; font-size: 20px; line-height: 1.2; }
+  .tabbar button span { display: block; font-size: 18px; line-height: 1.15; margin-bottom: 1px; }
   .tabbar button.active { color: var(--wine); background: var(--wine-soft); }
   .row2, .row3, .grid-venta, .grid-2, .grid-3 { grid-template-columns: 1fr; }
-  .emp-row { grid-template-columns: 1fr; }
-  .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .toast { bottom: 110px; }
+  .emp-row {
+    grid-template-columns: 1fr 1fr;
+    background: var(--bg);
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    gap: 8px;
+  }
+  .emp-row > span { grid-column: 1 / -1; font-size: 13.5px; color: var(--ink); }
+  .kpis { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  .toast { bottom: 96px; font-size: 13.5px; padding: 10px 16px; }
   .modal { place-items: end center; }
-  .chart-wrap { height: 280px; }
-  .zoom span { min-width: 90px; }
+  .sheet {
+    padding: 18px 14px calc(22px + env(safe-area-inset-bottom));
+    max-height: 92dvh;
+    border-radius: 22px 22px 0 0;
+  }
+  /* Evita el auto-zoom molesto de iOS Safari al tocar inputs en móvil */
+  input, select, .input { font-size: 16px; padding: 10px 12px; }
+  .chart-wrap { height: 260px; }
+  .zoom span { min-width: 80px; font-size: 13px; }
   /* Catálogo compacto en celular: menos padding, fotos más bajas */
-  .card { padding: 12px; }
+  .card { padding: 14px 12px; }
   .kpi { padding: 12px; }
-  .kpis { gap: 8px; margin-bottom: 12px; }
   .hero { margin-bottom: 12px; }
-  .topbar { margin-bottom: 12px; }
-  .toolbar { margin-bottom: 10px; }
+  .toolbar { margin-bottom: 10px; gap: 8px; }
+  .toolbar .input { min-width: 100%; }
+  .toolbar .btn { flex: 1; padding: 10px 14px; font-size: 13.5px; }
   .chips { margin-bottom: 12px; }
   .grid-prod { grid-template-columns: repeat(2, 1fr); gap: 10px; }
-  .prod-foto { height: 160px; }
-  .prod-body { padding: 10px; gap: 4px; }
+  .prod-foto { height: 165px; }
+  .prod-body { padding: 10px; gap: 5px; }
   .prod-body h4 { font-size: 14px; }
   .precio strong { font-size: 16px; }
   .var { font-size: 10.5px; padding: 2px 6px; }
-  .acc .btn.sm { padding: 6px 10px; min-height: 32px; font-size: 12px; }
+  .acc .btn.sm { padding: 7px 11px; min-height: 34px; font-size: 12.5px; }
+  .lote-acc { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 10px; }
+  .lote-acc .btn.sm { width: 100%; padding: 8px 6px; font-size: 12px; }
   .lista { gap: 8px; }
-  .linea { padding: 8px 0; }
-  .tabbar button { font-size: 10px; }
-  .tabbar button span { font-size: 18px; }
+  .linea { padding: 9px 0; flex-wrap: wrap; }
   .tasa-card { grid-template-columns: 1fr; }
-  .rec-resumen { grid-template-columns: 1fr 1fr; }
+  .tasa-form { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tasa-form input { width: 100%; min-width: 0; }
+  .tasa-form .btn { grid-column: 1 / -1; width: 100%; }
+  .rec-resumen { grid-template-columns: 1fr 1fr; gap: 8px; }
   .hero-row { align-items: flex-start; }
+  .cierre-botones { display: grid; grid-template-columns: 1fr; width: 100%; }
+  .cierre-botones .btn { width: 100%; }
+  .cierre-fila .acc { width: 100%; display: flex; gap: 8px; }
+  .cierre-fila .acc .btn { flex: 1; }
 }
 @media (min-width: 700px) {
   .modal { place-items: center; }
@@ -478,8 +503,45 @@ input:focus, select:focus { border-color: var(--wine); box-shadow: 0 0 0 3px var
 @media (max-width: 899px) {
   .color-nuevo-fila { grid-template-columns: 1fr 1fr; }
   .color-nuevo-fila .btn { grid-column: 1 / -1; }
-  .tab-tanda { font-size: 12.5px; min-width: 420px; }
-  .tab-tanda .celda { min-width: 58px; padding: 6px 8px; }
+  /* En teléfono, la tabla de tandas se adapta sin necesidad de deslizar hacia los lados */
+  .tab-tanda { min-width: 0; font-size: 13px; }
+  .tab-tanda thead { display: none; }
+  .tab-tanda tbody { display: grid; gap: 10px; }
+  .tab-tanda tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--bg);
+    align-items: center;
+  }
+  .tab-tanda td {
+    padding: 0;
+    border: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    text-align: left !important;
+  }
+  .tab-tanda td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+  }
+  .tab-tanda td[data-label="Llegan"],
+  .tab-tanda td[data-label="Costo c/u"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tab-tanda .celda { width: 100%; min-width: 0; padding: 8px 10px; text-align: right; }
+  .prod-body .acc { display: grid; grid-template-columns: 1fr auto auto; gap: 5px; }
+  .prod-body .acc [data-publicar] { grid-column: 1 / -1; width: 100%; }
 }
 
 /* ---------- SIN EL AZUL DEL NAVEGADOR: TODO EN EL COLOR DE LA MARCA ---------- */

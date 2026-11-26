@@ -109,7 +109,10 @@ function filaCierre(c) {
       <strong>${esc(nombrePeriodoCierre(c.periodo))} · cierre ${c.numero}</strong>
       <p class="small muted">${c.cantidad_ventas} venta(s) · ventas ${money(c.total_ventas)} · ganancia neta ${money(ganancia)}</p>
     </div>
-    <button class="btn ghost sm" data-cierre="excel" data-id="${c.id}" type="button">Descargar Excel</button>
+    <div class="acc">
+      <button class="btn ghost sm" data-cierre="excel" data-id="${c.id}" type="button">📥 Excel</button>
+      <button class="btn danger sm" data-cierre="borrar" data-id="${c.id}" type="button" aria-label="Eliminar cierre">🗑 Eliminar</button>
+    </div>
   </div>`;
 }
 
@@ -529,8 +532,15 @@ document.addEventListener("click", async (e) => {
       if (accion === "excel-abierto") { b.disabled = true; await excelDePeriodoAbierto(); }
       if (accion === "excel") { b.disabled = true; await excelDeCierre(b.dataset.id); }
       if (accion === "cerrar") return cerrarPeriodoAhora();
+      if (accion === "borrar") {
+        if (!confirm("¿Eliminar este cierre guardado de Supabase?")) return;
+        b.disabled = true;
+        await DB.borrarCierre(b.dataset.id);
+        toast("Cierre eliminado ✔");
+        await cargar();
+      }
     } catch (err) {
-      toast(err.message || "No se pudo crear el Excel");
+      toast(err.message || "No se pudo realizar la operación");
     } finally {
       if (b) b.disabled = false;
     }

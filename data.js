@@ -267,6 +267,49 @@ const demoDB = {
   },
   async borrarProducto(id) {
     LS.set("productos", LS.get("productos", []).filter(x => x.id !== id));
+    demoLog("eliminó una prenda del catálogo");
+  },
+  async borrarFotoUrl() {},
+  async quitarFotoPerfil(usuaria) {
+    await this.guardarPerfil(usuaria, { foto_url: null });
+  },
+  async borrarVenta(id) {
+    const ventas = LS.get("ventas", []);
+    const v = ventas.find(x => x.id === id);
+    if (!v) return;
+    const prods = LS.get("productos", []);
+    const emp = LS.get("empaques", []);
+    for (const it of v.items || []) {
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) continue;
+      const vr = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (vr) vr.stock = (Number(vr.stock) || 0) + (Number(it.cantidad) || 0);
+    }
+    if (v.bolsa) {
+      const b = emp.find(x => x.id === v.bolsa);
+      if (b) b.cantidad = (Number(b.cantidad) || 0) + 1;
+    }
+    if (v.etiquetas > 0) {
+      const e = emp.find(x => x.id === "etiqueta");
+      if (e) e.cantidad = (Number(e.cantidad) || 0) + Number(v.etiquetas);
+    }
+    LS.set("productos", prods);
+    LS.set("empaques", emp);
+    LS.set("ventas", ventas.filter(x => x.id !== id));
+    demoLog(`eliminó una venta de ${money(v.total)}`);
+  },
+  async borrarMovimiento(id) {
+    colDel("movimientos", id);
+    demoLog("eliminó un movimiento de caja");
+  },
+  async borrarTasa(fecha) {
+    LS.set("tasas", LS.get("tasas", []).filter(t => t.fecha !== fecha));
+  },
+  async borrarCierre(id) {
+    colDel("cierres", id);
+  },
+  async limpiarActividad() {
+    LS.set("actividad", []);
   },
   // Inventario físico: reemplaza las existencias por el conteo real (no toca la caja)
   async ajustarInventario(productos, empaques) {
@@ -419,10 +462,118 @@ const demoDB = {
     if (!l.archivo) return null;
     return (await fetch(l.archivo)).blob();
   },
+  async editarLote(id, descripcion, envio, items, empaquesIn) {
+    const desc = String(descripcion || "").trim().slice(0, 60);
+    const env = Number(envio) || 0;
+    if (env < 0) throw new Error("El envío no puede ser negativo");
+    if (!items.length) throw new Error("La tanda no tiene prendas");
+    const lotes = LS.get("lotes", []);
+    const lote = lotes.find(l => l.id === id);
+    if (!lote) throw new Error("La tanda ya no existe");
+    const prods = LS.get("productos", []);
+    const emp = LS.get("empaques", []);
+
+    // 1) Revertir stock anterior
+    for (const it of lote.items || []) {
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) continue;
+      const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (v) v.stock = Math.max(0, (Number(v.stock) || 0) - (Number(it.cantidad) || 0));
+    }
+    for (const e of lote.empaques || []) {
+      const x = emp.find(y => y.id === e.id);
+      if (x) x.cantidad = Math.max(0, (Number(x.cantidad) || 0) - (Number(e.cantidad) || 0));
+    }
+
+    // 2) Aplicar nuevas prendas y empaques
+    const lineas = [];
+    let tPren = 0;
+    for (const it of items) {
+      if (!(it.cantidad > 0)) throw new Error("Cantidad inválida");
+      if (!(it.costo_unit >= 0)) throw new Error("Costo inválido");
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) throw new Error("Una prenda ya no existe");
+      const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (v) v.stock += it.cantidad;
+      else p.variantes.push({ talla: it.talla, color: it.color, stock: it.cantidad });
+      p.costo = it.costo_unit;
+      tPren += it.cantidad * it.costo_unit;
+      lineas.push({ producto_id: p.id, nombre: p.nombre, talla: it.talla, color: it.color, cantidad: it.cantidad, costo_unit: it.costo_unit });
+    }
+    let tEmp = 0;
+    const empl = [];
+    for (const e of empaquesIn) {
+      if (!(e.cantidad > 0)) continue;
+      const x = emp.find(y => y.id === e.id);
+      if (!x) throw new Error("Empaque no válido");
+      x.cantidad += e.cantidad;
+      x.costo_unit = e.costo_unit;
+      tEmp += e.cantidad * e.costo_unit;
+      empl.push({ id: x.id, nombre: x.nombre, cantidad: e.cantidad, costo_unit: e.costo_unit });
+    }
+
+    const nombreAnterior = lote.nombre;
+    const numero = lote.numero || 1;
+    const nombre = `Tanda ${numero}` + (desc ? ` · ${desc}` : "");
+    Object.assign(lote, {
+      descripcion: desc, nombre, costo_envio: env,
+      items: lineas, empaques: empl, total: tPren + env + tEmp,
+    });
+
+    // 3) Actualizar movimientos de caja asociados
+    let movs = LS.get("movimientos", []).filter(m =>
+      !([`Prendas · ${nombreAnterior}`, `Envío · ${nombreAnterior}`, `Empaques · ${nombreAnterior}`].includes(m.concepto))
+    );
+    const add = (tipo, concepto, monto) => movs.unshift({ id: uid(), usuaria: currentUserName(), tipo, concepto, monto: Math.round(monto * 100) / 100, creado_en: lote.creado_en });
+    if (tPren > 0) add("mercancia", "Prendas · " + nombre, tPren);
+    if (env > 0) add("gasto", "Envío · " + nombre, env);
+    if (tEmp > 0) add("gasto", "Empaques · " + nombre, tEmp);
+
+    LS.set("productos", prods);
+    LS.set("empaques", emp);
+    LS.set("lotes", lotes);
+    LS.set("movimientos", movs);
+    demoLog(`editó ${nombre} (${money(lote.total)})`);
+    return { id: lote.id, numero, nombre };
+  },
+  async borrarLote(id) {
+    const lotes = LS.get("lotes", []);
+    const lote = lotes.find(l => l.id === id);
+    if (!lote) return;
+    const prods = LS.get("productos", []);
+    const emp = LS.get("empaques", []);
+    for (const it of lote.items || []) {
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) continue;
+      const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (v) v.stock = Math.max(0, (Number(v.stock) || 0) - (Number(it.cantidad) || 0));
+    }
+    for (const e of lote.empaques || []) {
+      const x = emp.find(y => y.id === e.id);
+      if (x) x.cantidad = Math.max(0, (Number(x.cantidad) || 0) - (Number(e.cantidad) || 0));
+    }
+    const movs = LS.get("movimientos", []).filter(m =>
+      !([`Prendas · ${lote.nombre}`, `Envío · ${lote.nombre}`, `Empaques · ${lote.nombre}`].includes(m.concepto))
+    );
+    LS.set("productos", prods);
+    LS.set("empaques", emp);
+    LS.set("lotes", lotes.filter(l => l.id !== id));
+    LS.set("movimientos", movs);
+    demoLog(`eliminó ${lote.nombre}`);
+  },
 };
 
 /* ---------- 5) SUPABASE (producción) ---------- */
 const sb = DEMO ? null : window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Extrae la ruta dentro de un bucket de Supabase Storage a partir de su URL pública
+function storagePath(url, bucket = "fotos") {
+  if (!url || typeof url !== "string") return null;
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const idx = url.indexOf(marker);
+  if (idx < 0) return null;
+  return decodeURIComponent(url.slice(idx + marker.length).split("?")[0]);
+}
 
 const realDB = {
   async productos() {
@@ -464,6 +615,15 @@ const realDB = {
     if (error) throw error;
     return sb.storage.from("fotos").getPublicUrl(path).data.publicUrl + "?v=" + Date.now();
   },
+  async quitarFotoPerfil(usuaria) {
+    const path = `perfiles/${usuaria.toLowerCase()}.jpg`;
+    await sb.storage.from("fotos").remove([path]).catch(() => {});
+    await this.guardarPerfil(usuaria, { foto_url: null });
+  },
+  async borrarFotoUrl(url) {
+    const path = storagePath(url, "fotos");
+    if (path) await sb.storage.from("fotos").remove([path]).catch(() => {});
+  },
   async recordatorios() {
     const { data, error } = await sb.from("recordatorios").select("*").order("creado_en", { ascending: false }).limit(300);
     if (error) throw error; return data;
@@ -504,20 +664,26 @@ const realDB = {
     const { error } = await sb.from("tasas").upsert({ fecha, valor }, { onConflict: "fecha" });
     if (error) throw error;
   },
+  async borrarTasa(fecha) {
+    const { error } = await sb.from("tasas").delete().eq("fecha", fecha);
+    if (error) throw error;
+  },
 
   /* ----- FOTOS DE LA PÁGINA DE LA TIENDA (solo 'inicio' y 'nosotros') ----- */
   async sitioImagenes() {
     const { data, error } = await sb.from("sitio_imagenes").select("*");
     if (error) throw error; return data;
   },
-  // Sube la foto a fotos/sitio/<clave>-<fecha>.jpg y guarda la nueva URL en la fila de esa clave
+  // Sube la foto a fotos/sitio/<clave>-<fecha>.jpg, borra la anterior de Storage y guarda la nueva URL
   async subirFotoSitio(clave, blob) {
+    const { data: prev } = await sb.from("sitio_imagenes").select("url").eq("clave", clave).maybeSingle();
     const path = `sitio/${clave}-${Date.now()}.jpg`;
     const { error: e1 } = await sb.storage.from("fotos").upload(path, blob, { contentType: "image/jpeg", cacheControl: "60" });
     if (e1) throw e1;
     const url = sb.storage.from("fotos").getPublicUrl(path).data.publicUrl;
     const { error: e2 } = await sb.from("sitio_imagenes").update({ url, actualizado_en: new Date().toISOString() }).eq("clave", clave);
     if (e2) throw e2;
+    if (prev && prev.url) await this.borrarFotoUrl(prev.url);
     return url;
   },
 
@@ -545,6 +711,14 @@ const realDB = {
     const { data, error } = await sb.rpc("cerrar_pendiente");
     if (error) throw error; return data;
   },
+  async borrarCierre(id) {
+    const { error } = await sb.from("cierres").delete().eq("id", id);
+    if (error) throw error;
+  },
+  async limpiarActividad() {
+    const { error } = await sb.from("actividad").delete().not("id", "is", null);
+    if (error) throw error;
+  },
 
   async guardarProducto(p) {
     const row = { ...p, actualizado_en: new Date().toISOString() };
@@ -557,8 +731,15 @@ const realDB = {
     if (error) throw error;
   },
   async borrarProducto(id) {
+    // Primero recoge las fotos de la prenda para borrarlas de Storage y no ocupar espacio
+    const { data: prod } = await sb.from("productos").select("foto_url, fotos").eq("id", id).maybeSingle();
     const { error } = await sb.from("productos").delete().eq("id", id);
     if (error) throw error;
+    if (prod) {
+      const urls = new Set([...(Array.isArray(prod.fotos) ? prod.fotos : []), prod.foto_url].filter(Boolean));
+      const paths = [...urls].map(u => storagePath(u, "fotos")).filter(Boolean);
+      if (paths.length) await sb.storage.from("fotos").remove(paths).catch(() => {});
+    }
   },
   async ajustarInventario(productos, empaques) {
     const { error } = await sb.rpc("ajustar_inventario", { p_productos: productos, p_empaques: empaques });
@@ -574,8 +755,31 @@ const realDB = {
     const { error } = await sb.rpc("registrar_venta", { p_items: items, p_bolsa: bolsa || null, p_etiquetas: Number(etiquetas) || 0 });
     if (error) throw error;
   },
+  async borrarVenta(id) {
+    const { error: rpcErr } = await sb.rpc("eliminar_venta", { p_id: id });
+    if (!rpcErr) return;
+    // Respaldo si aún no se ha corrido supabase-cambios-v12.sql
+    const { data: v } = await sb.from("ventas").select("*").eq("id", id).maybeSingle();
+    if (v) {
+      for (const it of v.items || []) {
+        const { data: p } = await sb.from("productos").select("variantes").eq("id", it.producto_id).maybeSingle();
+        if (p && Array.isArray(p.variantes)) {
+          const vars = p.variantes.map(vr => (vr.talla === it.talla && vr.color === it.color)
+            ? { ...vr, stock: (Number(vr.stock) || 0) + (Number(it.cantidad) || 0) }
+            : vr);
+          await sb.from("productos").update({ variantes: vars, actualizado_en: new Date().toISOString() }).eq("id", it.producto_id);
+        }
+      }
+    }
+    const { error } = await sb.from("ventas").delete().eq("id", id);
+    if (error) throw new Error("Para eliminar ventas, ejecuta supabase-cambios-v12.sql en Supabase.");
+  },
   async movimiento(tipo, concepto, monto) {
     const { error } = await sb.rpc("registrar_movimiento", { p_tipo: tipo, p_concepto: concepto, p_monto: monto });
+    if (error) throw error;
+  },
+  async borrarMovimiento(id) {
+    const { error } = await sb.from("movimientos").delete().eq("id", id);
     if (error) throw error;
   },
   // Devuelve { id, numero, nombre }
@@ -584,8 +788,106 @@ const realDB = {
     if (error) throw error;
     return data;
   },
+  async editarLote(id, descripcion, envio, items, empaques) {
+    const { data, error } = await sb.rpc("editar_lote", {
+      p_id: id,
+      p_descripcion: descripcion || "",
+      p_envio: Number(envio) || 0,
+      p_items: items,
+      p_empaques: empaques,
+    });
+    if (!error) return data;
+
+    // Respaldo cliente si aún no se ejecutó la función editar_lote en Supabase
+    const { data: lote, error: eLote } = await sb.from("lotes").select("*").eq("id", id).single();
+    if (eLote || !lote) throw error;
+    const prods = await this.productos();
+    const emps = await this.empaques();
+
+    for (const it of lote.items || []) {
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) continue;
+      const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (v) v.stock = Math.max(0, (Number(v.stock) || 0) - (Number(it.cantidad) || 0));
+    }
+    for (const e of lote.empaques || []) {
+      const x = emps.find(y => y.id === e.id);
+      if (x) x.cantidad = Math.max(0, (Number(x.cantidad) || 0) - (Number(e.cantidad) || 0));
+    }
+
+    const lineas = [];
+    let tPren = 0;
+    for (const it of items) {
+      const p = prods.find(x => x.id === it.producto_id);
+      if (!p) throw new Error("Una prenda ya no existe");
+      const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+      if (v) v.stock = (Number(v.stock) || 0) + Number(it.cantidad);
+      else p.variantes.push({ talla: it.talla, color: it.color, stock: Number(it.cantidad) });
+      p.costo = Number(it.costo_unit) || 0;
+      tPren += Number(it.cantidad) * p.costo;
+      lineas.push({ producto_id: p.id, nombre: p.nombre, talla: it.talla, color: it.color, cantidad: Number(it.cantidad), costo_unit: p.costo });
+    }
+    let tEmp = 0;
+    const empl = [];
+    for (const e of empaques) {
+      if (!(e.cantidad > 0)) continue;
+      const x = emps.find(y => y.id === e.id);
+      if (!x) continue;
+      x.cantidad = (Number(x.cantidad) || 0) + Number(e.cantidad);
+      x.costo_unit = Number(e.costo_unit) || 0;
+      tEmp += Number(e.cantidad) * x.costo_unit;
+      empl.push({ id: x.id, nombre: x.nombre, cantidad: Number(e.cantidad), costo_unit: x.costo_unit });
+    }
+
+    for (const p of prods) {
+      await sb.from("productos").update({ variantes: p.variantes, costo: p.costo, actualizado_en: new Date().toISOString() }).eq("id", p.id);
+    }
+    await this.ajustarInventario([], emps.map(e => ({ id: e.id, cantidad: Number(e.cantidad) || 0 })));
+
+    const desc = String(descripcion || "").trim().slice(0, 60);
+    const env = Number(envio) || 0;
+    const numero = lote.numero || 1;
+    const nombre = `Tanda ${numero}` + (desc ? ` · ${desc}` : "");
+    const { error: uErr } = await sb.from("lotes").update({
+      nombre, descripcion: desc, costo_envio: env, items: lineas, empaques: empl, total: tPren + env + tEmp,
+    }).eq("id", id);
+    if (uErr) throw new Error("Ejecuta supabase-cambios-v12.sql en Supabase para habilitar la edición de tandas.");
+    return { id, numero, nombre };
+  },
+  async borrarLote(id) {
+    // 1) Elimina el archivo Excel del bucket "tandas" para liberar espacio en Supabase
+    await sb.storage.from("tandas").remove([`${id}.xlsx`]).catch(() => {});
+
+    // 2) Ejecuta la función de base de datos que revierte stock, empaques, movimientos y borra el lote
+    const { error } = await sb.rpc("eliminar_lote", { p_id: id });
+    if (!error) return;
+
+    // Respaldo si aún no se ejecutó supabase-cambios-v12.sql
+    const { data: lote } = await sb.from("lotes").select("*").eq("id", id).maybeSingle();
+    if (lote) {
+      const prods = await this.productos();
+      const emps = await this.empaques();
+      for (const it of lote.items || []) {
+        const p = prods.find(x => x.id === it.producto_id);
+        if (!p) continue;
+        const v = p.variantes.find(x => x.talla === it.talla && x.color === it.color);
+        if (v) v.stock = Math.max(0, (Number(v.stock) || 0) - (Number(it.cantidad) || 0));
+        await sb.from("productos").update({ variantes: p.variantes, actualizado_en: new Date().toISOString() }).eq("id", p.id);
+      }
+      for (const e of lote.empaques || []) {
+        const x = emps.find(y => y.id === e.id);
+        if (x) x.cantidad = Math.max(0, (Number(x.cantidad) || 0) - (Number(e.cantidad) || 0));
+      }
+      await this.ajustarInventario([], emps.map(e => ({ id: e.id, cantidad: Number(e.cantidad) || 0 })));
+      await sb.from("movimientos").delete().in("concepto", [
+        `Prendas · ${lote.nombre}`, `Envío · ${lote.nombre}`, `Empaques · ${lote.nombre}`,
+      ]);
+    }
+    const { error: delErr } = await sb.from("lotes").delete().eq("id", id);
+    if (delErr) throw new Error("Ejecuta supabase-cambios-v12.sql en Supabase para poder eliminar tandas.");
+  },
   async archivarLote(id, blob) {
-    const { error } = await sb.storage.from("tandas").upload(`${id}.xlsx`, blob, { contentType: MIME_XLSX, upsert: false });
+    const { error } = await sb.storage.from("tandas").upload(`${id}.xlsx`, blob, { contentType: MIME_XLSX, upsert: true });
     if (error) throw error;
   },
   async archivoLote(l) {

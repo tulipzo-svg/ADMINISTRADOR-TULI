@@ -492,6 +492,7 @@ async function guardarProducto(e) {
 
   btn.disabled = true;
   try {
+    const prevUrls = editProd ? fotosDe(editProd) : [];
     const fotos = [];
     for (const f of editFotos) fotos.push(f.url || await DB.subirFoto(f.blob));
     if (nuevaCat) await DB.guardarCategoria(categoria);
@@ -506,6 +507,10 @@ async function guardarProducto(e) {
       fotos,
       variantes,
     });
+    // Elimina de Supabase Storage las fotos que fueron quitadas de la prenda para no ocupar espacio
+    for (const u of prevUrls) {
+      if (!fotos.includes(u)) await DB.borrarFotoUrl(u);
+    }
     cerrarModal();
     toast(editProd ? "Prenda actualizada ✔" : "Prenda agregada ✔");
     await cargar();
@@ -551,7 +556,7 @@ function pintarTasa() {
     const v = prev ? variacion(t, prev) : null;
     const cls = v === null ? "" : v > 0 ? "sube" : v < 0 ? "baja" : "";
     const txt = v === null ? "—" : `${v > 0 ? "▲ +" : v < 0 ? "▼ " : "= "}${Math.abs(v).toFixed(2)}%`;
-    return `<li class="linea"><div><b>${fmtTasa(t.valor)} Bs</b><small>${fechaDia(t.fecha)}</small></div><strong class="${cls}">${txt}</strong></li>`;
+    return `<li class="linea"><div><b>${fmtTasa(t.valor)} Bs</b><small>${fechaDia(t.fecha)}</small></div><div class="linea-r"><strong class="${cls}">${txt}</strong><button class="x" data-tasa-borrar="${esc(t.fecha)}" aria-label="Eliminar tasa">✕</button></div></li>`;
   }).join("") || `<li class="muted small">Aún no hay tasas registradas.</li>`;
 }
 
@@ -579,8 +584,28 @@ function pintarCaja() {
     <li class="linea">
       <div><b>${esc(LABEL_TIPO[x.tipo] || x.tipo)}</b> — ${esc(x.concepto)}
         <small>${esc(x.usuaria)} · ${fechaCorta(x.creado_en)}</small></div>
-      <strong class="${x.tipo === "retiro" ? "neg" : x.tipo === "capital" ? "pos" : ""}">${money(x.monto)}</strong>
+      <div class="linea-r">
+        <strong class="${x.tipo === "retiro" ? "neg" : x.tipo === "capital" ? "pos" : ""}">${money(x.monto)}</strong>
+        <button class="x" data-mov-borrar="${esc(x.id)}" aria-label="Eliminar movimiento" title="Eliminar de Supabase">✕</button>
+      </div>
     </li>`).join("") || `<li class="muted small">Sin movimientos en este periodo.</li>`;
+
+  const lv = $("#listaVentasCaja");
+  if (lv) {
+    const ventas = state.ventas.filter(v => enRango(v.creado_en, R));
+    lv.innerHTML = ventas.slice(0, 40).map(v => {
+      const resumen = (v.items || []).map(it => `${it.nombre} (${it.talla === "Única" ? "Única" : it.talla} · ${it.color}) ×${it.cantidad}`).join(", ");
+      return `
+      <li class="linea">
+        <div><b>${esc(resumen || "Venta")}</b>
+          <small>${esc(v.usuaria)} · ${fechaCorta(v.creado_en)}</small></div>
+        <div class="linea-r">
+          <strong class="pos">${money(v.total)}</strong>
+          <button class="x" data-venta-borrar="${esc(v.id)}" aria-label="Eliminar venta" title="Anular venta y devolver stock">✕</button>
+        </div>
+      </li>`;
+    }).join("") || `<li class="muted small">Sin ventas en este periodo.</li>`;
+  }
 }
 
 async function registrarMov(e) {
@@ -776,6 +801,7 @@ function cerrarModal() {
   $("#modal .sheet").innerHTML = "";
   document.body.classList.remove("lock");
   editProd = null;
+  if (typeof editTanda !== "undefined") editTanda = null;
   editFotos.forEach(f => f.preview && URL.revokeObjectURL(f.preview));
   editFotos = [];
   state.compraLineas = [];
@@ -989,8 +1015,33 @@ document.addEventListener("click", async (e) => {
   if (is("#btnAddLinea")) { state.compraLineas.push({ producto_id: "", talla: "", color: "", cantidad: 1, costo_unit: 0 }); return pintarLineasCompra(); }
   if ((el = is("[data-f='quitar']"))) { state.compraLineas.splice(Number(el.dataset.i), 1); return pintarLineasCompra(); }
 
-  // Caja
+  // Caja y actividad
   if ((el = is("[data-rango]"))) { state.rangoCaja = el.dataset.rango; return pintarCaja(); }
+  if ((el = is("[data-mov-borrar]"))) {
+    if (!confirm("¿Eliminar este movimiento de caja de Supabase?")) return;
+    try { await DB.borrarMovimiento(el.dataset.movBorrar); toast("Movimiento eliminado ✔"); await cargar(); }
+    catch (err) { toast(err.message || "No se pudo eliminar el movimiento"); }
+    return;
+  }
+  if ((el = is("[data-venta-borrar]"))) {
+    if (!confirm("¿Eliminar esta venta de Supabase?\n\nLas prendas y empaques vendidos volverán al inventario disponible.")) return;
+    try { await DB.borrarVenta(el.dataset.ventaBorrar); toast("Venta eliminada y stock restaurado ✔"); await cargar(); }
+    catch (err) { toast(err.message || "No se pudo eliminar la venta"); }
+    return;
+  }
+  if ((el = is("[data-tasa-borrar]"))) {
+    if (!confirm("¿Eliminar esta tasa BCV del historial?")) return;
+    try { await DB.borrarTasa(el.dataset.tasaBorrar); toast("Tasa eliminada ✔"); await cargar(); }
+    catch (err) { toast(err.message || "No se pudo eliminar la tasa"); }
+    return;
+  }
+  if (is("#btnLimpiarAct")) {
+    if (!state.act.length) return toast("El historial de actividad ya está vacío");
+    if (!confirm("¿Vaciar el historial de actividad de Supabase para liberar espacio?")) return;
+    try { await DB.limpiarActividad(); toast("Historial de actividad limpiado ✔"); await cargar(); }
+    catch (err) { toast(err.message || "No se pudo limpiar la actividad"); }
+    return;
+  }
 
   // Analítica
   if ((el = is("[data-modo]"))) {

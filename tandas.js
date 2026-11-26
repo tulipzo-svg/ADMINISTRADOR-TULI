@@ -83,8 +83,10 @@ function tarjetaTanda(l) {
         ${l.costo_envio > 0 ? `<li class="linea"><span>Envío</span><span>${money(l.costo_envio)}</span></li>` : ""}
       </ul>
     </details>
-    <div class="acc">
-      <button class="btn sm ghost" data-excel="${esc(l.id)}">Descargar Excel</button>
+    <div class="acc lote-acc">
+      <button class="btn sm ghost" data-excel="${esc(l.id)}">📥 Excel</button>
+      <button class="btn sm" data-tanda-editar="${esc(l.id)}">✎ Editar</button>
+      <button class="btn sm danger" data-tanda-borrar="${esc(l.id)}" aria-label="Eliminar ${esc(l.nombre)}">🗑 Eliminar</button>
     </div>
   </article>`;
 }
@@ -136,38 +138,86 @@ function armarLoteExcel(r, envio, items, empaques) {
   };
 }
 
-/* ---------- FORMULARIO: NUEVA TANDA ----------
+/* ---------- FORMULARIO: NUEVA / EDITAR TANDA ----------
    1) Buscas la prenda por nombre.
    2) Ves TODAS sus tallas y colores, con cuánto hay de cada uno.
    3) Escribes cuánto llegó de cada color y su costo.
    Si llega un color que la prenda no tiene, lo agregas ahí mismo. */
 let compraProdId = null;        // prenda abierta en la tabla
 let compraColoresExtra = [];    // colores nuevos agregados mientras se arma la tanda: [{producto_id, talla, color}]
+let editTanda = null;           // tanda que se está editando (null si es nueva)
 
-function abrirFormCompra() {
-  state.compraLineas = [];
-  compraProdId = null;
+// Extrae la descripción editable a partir del registro de la tanda
+function descripcionDeTanda(l) {
+  if (!l) return "";
+  if (typeof l.descripcion === "string" && l.descripcion.trim()) return l.descripcion.trim();
+  const m = String(l.nombre || "").match(/^Tanda\s+\d+\s*·\s*(.+)$/i);
+  return m ? m[1].trim() : "";
+}
+
+// Stock base sin contar lo que ya aportó la tanda que se está editando
+function stockBaseVariante(productoId, talla, color) {
+  const actual = stockVariante(productoId, talla, color);
+  if (!editTanda) return actual;
+  const prev = (editTanda.items || []).find(i => i.producto_id === productoId && i.talla === talla && i.color === color);
+  return Math.max(0, actual - (prev ? Number(prev.cantidad) || 0 : 0));
+}
+
+function stockBaseEmpaque(id) {
+  const actual = empaque(id).cantidad;
+  if (!editTanda) return actual;
+  const prev = (editTanda.empaques || []).find(e => e.id === id);
+  return Math.max(0, actual - (prev ? Number(prev.cantidad) || 0 : 0));
+}
+
+function abrirFormCompra(lote = null) {
+  editTanda = lote || null;
+  state.compraLineas = lote
+    ? (lote.items || []).map(i => ({
+        producto_id: i.producto_id,
+        talla: i.talla,
+        color: i.color,
+        cantidad: Number(i.cantidad) || 0,
+        costo_unit: Number(i.costo_unit) || 0,
+      }))
+    : [];
+  compraProdId = state.compraLineas[0] ? state.compraLineas[0].producto_id : null;
   compraColoresExtra = [];
-  const filaEmpaque = id => `
+
+  const empInicial = id => {
+    if (lote) {
+      const prev = (lote.empaques || []).find(e => e.id === id);
+      if (prev) return { cantidad: Number(prev.cantidad) || 0, costo_unit: Number(prev.costo_unit) || 0 };
+    }
+    return { cantidad: 0, costo_unit: empaque(id).costo_unit };
+  };
+
+  const filaEmpaque = id => {
+    const ei = empInicial(id);
+    return `
     <div class="row3 emp-row">
       <span>${EMP_NOMBRE[id]}</span>
-      <label>Cantidad<input type="number" min="0" step="1" inputmode="numeric" value="0" data-emp="${id}" data-k="cantidad">
+      <label>Cantidad<input type="number" min="0" step="1" inputmode="numeric" value="${ei.cantidad}" data-emp="${id}" data-k="cantidad">
         <small class="hint" data-hint-emp="${id}"></small></label>
-      <label>Costo c/u (USD)<input type="text" inputmode="decimal" autocomplete="off" value="${empaque(id).costo_unit}" data-emp="${id}" data-k="costo"></label>
+      <label>Costo c/u (USD)<input type="text" inputmode="decimal" autocomplete="off" value="${ei.costo_unit}" data-emp="${id}" data-k="costo"></label>
     </div>`;
+  };
+  const desc = descripcionDeTanda(lote);
+  const envioVal = lote ? (Number(lote.costo_envio) || 0) : 0;
+
   $("#modal .sheet").innerHTML = `
     <form id="formCompra" class="stack">
-      <div class="sheet-head"><h3>Nueva tanda</h3>
+      <div class="sheet-head"><h3>${lote ? `Editar ${esc(lote.nombre)}` : "Nueva tanda"}</h3>
         <button type="button" class="x" data-cerrar aria-label="Cerrar">✕</button></div>
 
-      <details class="inv-modal" open>
+      <details class="inv-modal" ${lote ? "" : "open"}>
         <summary>Inventario disponible</summary>
         <div id="inventarioModal" class="stack" style="margin-top:12px"></div>
       </details>
 
       <div class="row2">
-        <label>Detalle (opcional)<input name="descripcion" maxlength="60" placeholder="Ej: Fresa, Verano" autocomplete="off"></label>
-        <label>Costo de envío (USD)<input name="envio" type="text" inputmode="decimal" autocomplete="off" value="0"></label>
+        <label>Detalle (opcional)<input name="descripcion" maxlength="60" placeholder="Ej: Fresa, Verano" autocomplete="off" value="${esc(desc)}"></label>
+        <label>Costo de envío (USD)<input name="envio" type="text" inputmode="decimal" autocomplete="off" value="${envioVal}"></label>
       </div>
       <p class="nombre-prev" id="cNombre"></p>
 
@@ -185,9 +235,10 @@ function abrirFormCompra() {
       <div class="total"><span>Total de la tanda</span><strong id="cTotal">$0.00</strong></div>
       <div class="acc" style="justify-content:flex-end">
         <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
-        <button class="btn" type="submit">Guardar tanda</button>
+        <button class="btn" type="submit">${lote ? "Guardar cambios" : "Guardar tanda"}</button>
       </div>
     </form>`;
+  pintarDetalleTanda();
   pintarLineasCompra();
   refrescarInventario();
   abrirModal();
@@ -217,15 +268,15 @@ function tallasPosibles(p) {
 function filasTanda(p) {
   const filas = [];
   const vistos = new Set();
-  const añadir = (talla, color, stock) => {
+  const añadir = (talla, color) => {
     const k = talla + "|" + color;
     if (vistos.has(k)) return;
     vistos.add(k);
-    filas.push({ talla, color, stock });
+    filas.push({ talla, color, stock: stockBaseVariante(p.id, talla, color) });
   };
-  p.variantes.forEach(v => añadir(v.talla, v.color, Number(v.stock) || 0));
-  state.compraLineas.filter(l => l.producto_id === p.id).forEach(l => añadir(l.talla, l.color, stockVariante(p.id, l.talla, l.color)));
-  compraColoresExtra.filter(x => x.producto_id === p.id).forEach(x => añadir(x.talla, x.color, stockVariante(p.id, x.talla, x.color)));
+  p.variantes.forEach(v => añadir(v.talla, v.color));
+  state.compraLineas.filter(l => l.producto_id === p.id).forEach(l => añadir(l.talla, l.color));
+  compraColoresExtra.filter(x => x.producto_id === p.id).forEach(x => añadir(x.talla, x.color));
   return filas;
 }
 
@@ -241,15 +292,15 @@ function pintarDetalleTanda() {
     const costo = prev ? prev.costo_unit : p.costo;
     return `
     <tr data-fila data-talla="${esc(f.talla)}" data-color="${esc(f.color)}">
-      <td>${esc(nombreTalla(f.talla))}</td>
-      <td><b>${esc(f.color)}</b></td>
-      <td class="num">${f.stock}</td>
-      <td>
+      <td data-label="Talla">${esc(nombreTalla(f.talla))}</td>
+      <td data-label="Color"><b>${esc(f.color)}</b></td>
+      <td data-label="Hay" class="num">${f.stock}</td>
+      <td data-label="Llegan">
         <input class="celda" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${cant}" data-tc="cant" aria-label="Cantidad de ${esc(f.color)}">
         <small class="hint" data-hint-fila></small>
       </td>
-      <td><input class="celda" type="text" inputmode="decimal" autocomplete="off" value="${costo}" data-tc="costo" aria-label="Costo de ${esc(f.color)}"></td>
-      <td class="num" data-sub>$0.00</td>
+      <td data-label="Costo c/u"><input class="celda" type="text" inputmode="decimal" autocomplete="off" value="${costo}" data-tc="costo" aria-label="Costo de ${esc(f.color)}"></td>
+      <td data-label="Subtotal" class="num" data-sub>$0.00</td>
     </tr>`;
   }).join("");
 
@@ -311,6 +362,7 @@ function pintarLineasCompra() {
       return `<li class="linea">
         <div><b>${esc(p ? p.nombre : "Prenda")}</b><small>${esc(nombreTalla(l.talla))} · ${esc(l.color)} · ${money(l.costo_unit)} c/u</small></div>
         <div class="linea-r"><span>× ${l.cantidad}</span><strong>${money(l.cantidad * l.costo_unit)}</strong>
+          <button type="button" class="btn sm ghost" data-tanda-pick="${esc(l.producto_id)}" title="Editar prenda">✎</button>
           <button type="button" class="x" data-tanda-quitar="${i}" aria-label="Quitar">✕</button></div>
       </li>`;
     }).join("")}</ul>`
@@ -337,7 +389,7 @@ function recalcCompra() {
   $$("#detalleTanda tr[data-fila]").forEach(tr => {
     const cant = Number(tr.querySelector('[data-tc="cant"]').value) || 0;
     const costo = leerNumero(tr.querySelector('[data-tc="costo"]').value) || 0;
-    const hay = stockVariante(p, tr.dataset.talla, tr.dataset.color);
+    const hay = stockBaseVariante(p, tr.dataset.talla, tr.dataset.color);
     tr.querySelector("[data-hint-fila]").textContent = cant ? `quedarán ${hay + cant}` : "";
     tr.querySelector("[data-sub]").textContent = money(cant * costo);
   });
@@ -347,7 +399,7 @@ function recalcCompra() {
     const c = Number(f.querySelector(`[data-emp="${id}"][data-k="cantidad"]`).value) || 0;
     const k = leerNumero(f.querySelector(`[data-emp="${id}"][data-k="costo"]`).value) || 0;
     costoEmp += c * k;
-    const hay = empaque(id).cantidad;
+    const hay = stockBaseEmpaque(id);
     f.querySelector(`[data-hint-emp="${id}"]`).textContent = `Hay ${hay} · quedarán ${hay + c}`;
   }
 
@@ -356,17 +408,41 @@ function recalcCompra() {
   $("#cTotal").textContent = money(prendas + envio + costoEmp);
 
   const desc = f.descripcion.value.trim();
-  $("#cNombre").innerHTML = `Se guardará como <b>${esc(`Tanda ${siguienteNumero()}` + (desc ? ` · ${desc}` : ""))}</b>`;
+  const num = editTanda ? (editTanda.numero || 1) : siguienteNumero();
+  $("#cNombre").innerHTML = `Se guardará como <b>${esc(`Tanda ${num}` + (desc ? ` · ${desc}` : ""))}</b>`;
 }
 
-// Clics dentro del formulario de tanda: buscador, elegir otra prenda, agregar color, quitar
-document.addEventListener("click", (e) => {
+// Clics dentro del formulario y tarjetas de tanda: buscador, editar, eliminar, agregar color, quitar
+document.addEventListener("click", async (e) => {
   const t = e.target;
   let el;
+  if ((el = t.closest("[data-tanda-editar]"))) {
+    const lote = state.lotes.find(x => x.id === el.dataset.tandaEditar);
+    if (lote) abrirFormCompra(lote);
+    return;
+  }
+  if ((el = t.closest("[data-tanda-borrar]"))) {
+    const lote = state.lotes.find(x => x.id === el.dataset.tandaBorrar);
+    if (!lote) return;
+    if (!confirm(`¿Eliminar "${lote.nombre}" de forma permanente?\n\nSe descontarán sus prendas y empaques del inventario, se borrarán sus movimientos de caja y se eliminará su archivo Excel de Supabase para liberar espacio.`)) return;
+    el.disabled = true;
+    try {
+      await DB.borrarLote(lote.id);
+      toast(`${lote.nombre} eliminada de Supabase ✔`);
+      await cargar();
+    } catch (err) {
+      toast(err.message || "No se pudo eliminar la tanda");
+      el.disabled = false;
+    }
+    return;
+  }
   if ((el = t.closest("[data-tanda-pick]"))) {
+    sincronizarTanda();
     compraProdId = el.dataset.tandaPick;
-    $("#buscarTanda").value = "";
-    $("#resTanda").innerHTML = "";
+    const bus = $("#buscarTanda");
+    if (bus) bus.value = "";
+    const res = $("#resTanda");
+    if (res) res.innerHTML = "";
     pintarDetalleTanda();
     recalcCompra();
     return;
@@ -405,6 +481,7 @@ async function guardarCompra(e) {
   e.preventDefault();
   const f = e.target;
   const btn = f.querySelector("[type=submit]");
+  sincronizarTanda();
   const items = state.compraLineas
     .filter(l => l.producto_id && Number(l.cantidad) > 0)
     .map(l => ({ producto_id: l.producto_id, talla: l.talla, color: l.color, cantidad: Number(l.cantidad), costo_unit: leerNumero(l.costo_unit) || 0 }));
@@ -418,26 +495,30 @@ async function guardarCompra(e) {
   })).filter(x => x.cantidad > 0);
   const envio = leerNumero(f.envio.value) || 0;
   const descripcion = f.descripcion.value.trim();
+  const esEdicion = !!editTanda;
 
   btn.disabled = true;
   try {
-    const r = await DB.registrarLote(descripcion, envio, items, empaques);
+    const r = esEdicion
+      ? await DB.editarLote(editTanda.id, descripcion, envio, items, empaques)
+      : await DB.registrarLote(descripcion, envio, items, empaques);
 
-    // Excel de la tanda, guardado dentro de la base de datos
+    // Excel de la tanda, guardado o actualizado dentro de la base de datos
     let aviso = null;
     try {
       const bytes = generarXlsx(armarLoteExcel(r, envio, items, empaques));
       await DB.archivarLote(r.id, new Blob([bytes], { type: MIME_XLSX }));
     } catch (err) {
       console.error(err);
-      aviso = "La tanda se guardó, pero no se pudo crear su Excel";
+      aviso = "La tanda se guardó, pero no se pudo actualizar su Excel";
     }
 
+    editTanda = null;
     cerrarModal();
-    toast(aviso || `${r.nombre} registrada ✔`);
+    toast(aviso || `${r.nombre} ${esEdicion ? "actualizada" : "registrada"} ✔`);
     await cargar();
   } catch (err) {
-    toast(err.message || "No se pudo registrar la tanda");
+    toast(err.message || "No se pudo guardar la tanda");
     btn.disabled = false;
   }
 }
